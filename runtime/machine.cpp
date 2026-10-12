@@ -172,9 +172,22 @@ static Thread* thread_for(ArmContext& c, uint32_t key) {
     nds_fatal("a context goes to %08X (sp %08X): no thread saved there, not an entry", key, c.r[13]);
 }
 
+static void yield();
+
 // Switch the running CPU to thread t, which goes to `key`; returns when the
 // calling thread is switched back in (its own key is then t->key).
+//
+// A switch takes the rest of the CPU's quantum: the other CPU runs before
+// the new thread does. On the DS the SDK's reschedule, its context's save
+// and load (the CP's with them) and the way back from the interrupt are a
+// long path, and what the other CPU's interrupt handler writes at the same
+// event is there by the time the woken thread reads it (a frame's start
+// reading the VBlank count the ARM7 keeps, 0x027FFC3C, checked on a 2008
+// cartridge against melonDS).
 static void switch_to(int cpu, Thread* t, uint32_t key) {
+    NdsCpu& p = nds_cpu(cpu);
+    if (p.time < g_qend) p.time = g_qend;
+    yield();
     t->key = key;
     t->saved = false;
     g_cur[ci(cpu)] = t;
