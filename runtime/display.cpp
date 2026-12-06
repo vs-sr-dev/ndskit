@@ -236,6 +236,10 @@ bool display_open(bool vis) {
     loc_atop = glGetUniformLocation(comp_prog, "u_atop");
     glCreateTextures(GL_TEXTURE_2D, 1, &words_tex);
     glTextureStorage2D(words_tex, 1, GL_RG32UI, 256, 384);
+    // an integer texture is complete only with nearest filters (the default ones
+    // leave it incomplete, and Mesa then reads it as 0: a black window)
+    glTextureParameteri(words_tex, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(words_tex, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glCreateVertexArrays(1, &empty_vao);
     render_target(t_one, 1);
     if (vis) {
