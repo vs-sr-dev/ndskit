@@ -76,6 +76,7 @@ flat in uvec4 v_poly;
 layout(binding = 0) uniform usamplerBuffer u_tex;   // the texture slots, bytes
 layout(binding = 1) uniform usamplerBuffer u_pal;   // the texture-palette slots, halfwords
 uniform uint u_disp;                                // DISP3DCNT
+uniform uint u_pass;                                // 0 opaque core, 1 blended fringe, 2 neither test
 uniform uint u_alpharef;
 uniform uint u_wbuf;
 uniform uint u_toon[32];
@@ -187,6 +188,12 @@ void main() {
     if (mode == 2u && (u_disp & 2u) != 0u) rgb = min(rgb + rgb6(u_toon[vc.r >> 1]), uvec3(63u));
     if (a == 0u) discard;
     if ((u_disp & 4u) != 0u && a <= u_alpharef) discard;
+    // melonDS splits an alpha=31 polygon into two complementary fragment tests: its opaque
+    // pre-pass keeps only fully-opaque texels (col.a >= 30.5/31) and writes depth, while its
+    // blended pass draws only the fringe (col.a < 30.5/31). u_pass selects which half this
+    // draw is; for every other polygon alpha both tests are no-ops.
+    if (u_pass == 0u && a <= 30u) discard;
+    if (u_pass == 1u && a >= 31u) discard;
     o_col = vec4(vec3(rgb) / 63.0, float(a) / 31.0);
     o_attr = vec4((attr & 0x8000u) != 0u ? 1.0 : 0.0, 0.0, 0.0, 1.0);
     gl_FragDepth = u_wbuf != 0u ? clamp(v_wraw / 16777215.0, 0.0, 1.0) : v_z;
@@ -254,7 +261,7 @@ struct Vtx {
 
 GLuint prog, vao, vbo, texbuf, palbuf, textex, paltex, fog_prog, empty_vao;
 size_t vbo_cap;
-GLint loc_disp, loc_alpharef, loc_wbuf, loc_toon;
+GLint loc_disp, loc_alpharef, loc_wbuf, loc_toon, loc_pass;
 GLint fl_disp, fl_wbuf, fl_col, fl_off, fl_table;
 
 }  // namespace
@@ -266,6 +273,7 @@ bool render_init() {
     loc_alpharef = glGetUniformLocation(prog, "u_alpharef");
     loc_wbuf = glGetUniformLocation(prog, "u_wbuf");
     loc_toon = glGetUniformLocation(prog, "u_toon");
+    loc_pass = glGetUniformLocation(prog, "u_pass");
     fog_prog = gl_program(kFullVS, kFogFS);
     if (!fog_prog) return false;
     fl_disp = glGetUniformLocation(fog_prog, "u_disp");
@@ -387,7 +395,10 @@ static void draw_polys(const Render3dJob& J, GlTarget& T) {
     // the vertices, in drawing order; runs of the same state are one draw each
     static std::vector<Vtx> vs;
     // kind: 0 opaque, 1 translucent, 2 translucent + depth, 3 lines, 4 shadow mask (ID 0),
-    // 5 shadow (ID 1-63), 6 shadow + depth
+    // 5 shadow (ID 1-63), 6 shadow + depth.  A translucent polygon at maximum alpha is emitted
+    // as two runs over the same vertices, the way melonDS's needopaque pass does: an opaque
+    // core run first (u_pass 0 keeps only fully-opaque texels and writes depth) then its
+    // blended fringe run; later translucent fragments fail the depth test against the core.
     struct Run { GLint first; GLsizei n; int kind; };
     static std::vector<Run> runs;
     vs.clear();
@@ -418,6 +429,7 @@ static void draw_polys(const Render3dJob& J, GlTarget& T) {
             for (uint32_t i = 1; i + 1 < p.n; ++i) { put(g[0]); put(g[i]); put(g[i + 1]); }
         }
         GLsizei n = (GLsizei)vs.size() - first;
+        if (kind == 1 && alpha == 31) runs.push_back({first, n, 0});
         if (!runs.empty() && runs.back().kind == kind) runs.back().n += n;
         else runs.push_back({first, n, kind});
     }
@@ -483,6 +495,8 @@ static void draw_polys(const Render3dJob& J, GlTarget& T) {
             glDisablei(GL_BLEND, 0);
             glDisablei(GL_BLEND, 1);
         }
+        glProgramUniform1ui(prog, loc_pass,
+                            r.kind == 0 ? 0u : (r.kind == 1 || r.kind == 2) ? 1u : 2u);
         glDepthMask(r.kind == 1 || r.kind == 5 ? GL_FALSE : GL_TRUE);
         glDrawArrays(r.kind == 3 ? GL_LINES : GL_TRIANGLES, r.first, r.n);
         if (r.kind == 5 || r.kind == 6) glDisable(GL_STENCIL_TEST);
