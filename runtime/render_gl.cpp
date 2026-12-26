@@ -16,7 +16,10 @@
 // modulation, decal, toon and highlight modes, the alpha test.
 //
 // Order: the opaque polygons, then the translucent ones blended (when
-// DISP3DCNT enables it), their depth written by POLYGON_ATTR bit 11; the
+// DISP3DCNT enables it), their depth written by POLYGON_ATTR bit 11; a
+// translucent polygon's pixels of alpha 31 are opaque ones, their depth
+// written whatever bit 11 says, so one of polygon alpha 31 is drawn twice,
+// those pixels first and the others blended after them; the
 // rendering engine's sort is the geometry engine's (gx.cpp). Wireframe
 // polygons (alpha 0) are drawn as lines. Fog follows, in a pass over the
 // picture: each pixel's fog flag (POLYGON_ATTR bit 15; a translucent pixel
@@ -429,7 +432,7 @@ static void draw_polys(const Render3dJob& J, GlTarget& T) {
             for (uint32_t i = 1; i + 1 < p.n; ++i) { put(g[0]); put(g[i]); put(g[i + 1]); }
         }
         GLsizei n = (GLsizei)vs.size() - first;
-        if (kind == 1 && alpha == 31) runs.push_back({first, n, 0});
+        if ((kind == 1 || kind == 2) && alpha == 31) runs.push_back({first, n, 0});   // bit 11 or not
         if (!runs.empty() && runs.back().kind == kind) runs.back().n += n;
         else runs.push_back({first, n, kind});
     }
